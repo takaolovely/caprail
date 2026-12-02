@@ -4,7 +4,12 @@
 
 # CapRail: Guardrailed Auto-DCA (USDC -> CELO) on Celo Mainnet
 
-**Live Control Plane:** https://caprail.vercel.app · **Launch App:** https://caprail.vercel.app/#app · **Judge & Proof Console:** https://caprail.vercel.app/#verify  
+**Live Control Plane:** https://caprail.vercel.app 
+
+**Launch App:** https://caprail.vercel.app/#app 
+
+**Judge & Proof Console:** https://caprail.vercel.app/#verify  
+
 **Repository:** `https://github.com/takaolovely/caprail`  
 **Target Network:** Celo Mainnet (`Chain ID 42220`)  
 **Primary Agent Wallet (Celo Mainnet):** [`0x3631D44543384253C099f2A09c0D0bE109Eb7944`](https://celoscan.io/address/0x3631D44543384253C099f2A09c0D0bE109Eb7944)  
