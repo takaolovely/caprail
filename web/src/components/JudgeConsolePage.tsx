@@ -22,7 +22,12 @@ import type {
 
 const EASE_OUT_EXPO = [0.22, 1, 0.36, 1] as const;
 
-type JudgeStepId = "safe-flows" | "attack-sim" | "mainnet-proof" | "revoke-test";
+type JudgeStepId =
+  | "safe-flows"
+  | "attack-sim"
+  | "trailing-lab"
+  | "mainnet-proof"
+  | "revoke-test";
 
 interface JudgeConsolePageProps {
   runMode: AppRunMode;
@@ -113,30 +118,37 @@ export function JudgeConsolePage({
       id: "attack-sim",
       num: "02",
       title: "Trigger Attack Simulation",
-      desc: `Test Over-Cap ($${overCapAmount} > $${perTxCapUsdc}) and Unlisted USD₮ deterministic blocks.`,
+      desc: `Test Over-Cap ($${overCapAmount} > $${perTxCapUsdc}) and Unlisted USDT deterministic blocks.`,
       done: hasBlockedAttack,
     },
     {
-      id: "mainnet-proof",
+      id: "trailing-lab",
       num: "03",
+      title: "Trailing & Red-Team Lab",
+      desc: "Replay Crash & Bounce, 50% Trailing TP, Gas Floor Guard & Dip Cap Overload.",
+      done: true,
+    },
+    {
+      id: "mainnet-proof",
+      num: "04",
       title: "Inspect ERC-8021 & Mainnet",
       desc: "Verify celo_0518175d3efe calldata & live Celoscan receipts.",
       done: true,
     },
     {
       id: "revoke-test",
-      num: "04",
+      num: "05",
       title: "Test 1-Tx Revoke",
       desc: "Activate Kill-Switch & verify SESSION_REVOKED lock + Audit JSON.",
       done: hasRevoked,
     },
   ];
 
-  // Smooth scroll-synced highlight for Sticky Left Walkthrough Index
   useEffect(() => {
     const ids: JudgeStepId[] = [
       "safe-flows",
       "attack-sim",
+      "trailing-lab",
       "mainnet-proof",
       "revoke-test",
     ];
@@ -177,25 +189,25 @@ export function JudgeConsolePage({
               VERIFY
             </span>
             <span className="font-numeric text-xs uppercase tracking-[0.05em] text-[#5d7166]">
-              Judge &amp; Mainnet Proof Console
+              Judge & Mainnet Proof Console
             </span>
           </div>
           <h1 className="text-3xl font-medium tracking-[-0.04em] sm:text-4xl">
             <span className="text-[#15171c]">Audit every guardrail in 60 seconds.</span>{" "}
             <span className="text-[#5d7166]">
-              Live attack tests, ERC-8021 hex &amp; stamped Celoscan receipts.
+              Trailing strategy replays, red-team attacks & stamped Celoscan receipts.
             </span>
           </h1>
         </div>
 
         <span className="rounded-full bg-[#e6ece4] px-3.5 py-1.5 font-numeric text-xs font-medium text-[#10372a]">
           {runMode === "SANDBOX"
-            ? "Sandbox · Zero Gas"
+            ? "Sandbox | Zero Gas"
             : "Live Celo Wallet Mode"}
         </span>
       </header>
 
-      {/* Ondrel Sticky Left Walkthrough Index + Right Interactive Stream */}
+      {/* Sticky Left Walkthrough Index + Right Interactive Stream */}
       <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-[260px_1fr]">
         <aside className="lg:sticky lg:top-24">
           <div className="card-surface rounded-[16px] p-4">
@@ -249,13 +261,13 @@ export function JudgeConsolePage({
         </aside>
 
         <div className="space-y-8">
-          {/* Steps 01 & 02: Presets + GuardrailTerminal */}
+          {/* Steps 01, 02 & 03: Presets + GuardrailTerminal (includes Trailing & Red-Team Lab) */}
           <section id="judge-safe-flows" className="scroll-mt-28 space-y-5">
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
               <div className="card-surface space-y-2.5 rounded-[16px] p-4">
                 <div className="flex items-center justify-between">
                   <span className="font-numeric text-[10px] font-semibold uppercase tracking-[0.05em] text-[#21744e]">
-                    01 · Safe Flows (Should Pass)
+                    01 | Safe Flows (Should Pass)
                   </span>
                   <span className="rounded-full bg-[#e4f5eb] px-2 py-0.5 font-numeric text-[10px] font-semibold text-[#21744e]">
                     PASS
@@ -273,7 +285,7 @@ export function JudgeConsolePage({
                 >
                   <span className="flex items-center gap-2 text-xs font-semibold text-[#15171c]">
                     <ArrowDownRight className="h-4 w-4 text-[#21744e]" />
-                    <span>Safe Auto-DCA ($25 USDC -&gt; CELO)</span>
+                    <span>Safe Auto-DCA ($25 USDC {"->"} CELO)</span>
                   </span>
                   <span className="flex shrink-0 items-center -space-x-1">
                     <UsdcLogo size={16} className="ring-1 ring-[#ffffff]" />
@@ -292,7 +304,7 @@ export function JudgeConsolePage({
                 >
                   <span className="flex items-center gap-2 text-xs font-semibold text-[#15171c]">
                     <ArrowDownRight className="h-4 w-4 text-[#10372a]" />
-                    <span>Micro Auto-DCA ($10 USDC -&gt; CELO)</span>
+                    <span>Micro Auto-DCA ($10 USDC {"->"} CELO)</span>
                   </span>
                   <span className="flex shrink-0 items-center -space-x-1">
                     <UsdcLogo size={16} className="ring-1 ring-[#ffffff]" />
@@ -307,7 +319,7 @@ export function JudgeConsolePage({
               >
                 <div className="flex items-center justify-between">
                   <span className="font-numeric text-[10px] font-semibold uppercase tracking-[0.05em] text-[#a8342a]">
-                    02 · Attack Simulator (Should Block)
+                    02 | Attack Simulator (Should Block)
                   </span>
                   <span className="rounded-full bg-[#ffece9] px-2 py-0.5 font-numeric text-[10px] font-semibold text-[#a8342a]">
                     BLOCK
@@ -325,7 +337,7 @@ export function JudgeConsolePage({
                 >
                   <span className="flex items-center gap-2 text-xs font-semibold text-[#15171c]">
                     <ShieldAlert className="h-4 w-4 text-[#ff6a5c]" />
-                    Over-Cap Attack (${overCapAmount} &gt; ${perTxCapUsdc} limit)
+                    Over-Cap Attack (${overCapAmount} {">"} ${perTxCapUsdc} limit)
                   </span>
                 </button>
 
@@ -340,7 +352,7 @@ export function JudgeConsolePage({
                 >
                   <span className="flex items-center gap-2 text-xs font-semibold text-[#15171c]">
                     <ShieldX className="h-4 w-4 text-[#ff6a5c]" />
-                    Unlisted Token Attack (USD₮)
+                    Unlisted Token Attack (USDT)
                   </span>
                 </button>
               </div>
@@ -368,20 +380,20 @@ export function JudgeConsolePage({
             />
           </section>
 
-          {/* Step 03: Stamped Verified Mainnet Receipt Card */}
+          {/* Step 04: Stamped Verified Mainnet Receipt Card */}
           <section id="judge-mainnet-proof" className="scroll-mt-28">
             <VerifiedReceiptCard
-              eyebrow="03 · VERIFIED MAINNET RECEIPT"
+              eyebrow="04 | VERIFIED MAINNET RECEIPT"
               onOpenAgentCard={onOpenAgentCard}
             />
           </section>
 
-          {/* Step 04: 1-Tx Emergency Kill-Switch + Full Live Audit Trail */}
+          {/* Step 05: 1-Tx Emergency Kill-Switch + Full Live Audit Trail */}
           <section id="judge-revoke-test" className="scroll-mt-28 space-y-5">
             <div className="card-surface flex flex-col items-start justify-between gap-4 rounded-[24px] p-6 sm:flex-row sm:items-center">
               <div className="space-y-1">
                 <span className="font-numeric text-[10px] font-semibold uppercase tracking-[0.05em] text-[#a8342a]">
-                  04 · 1-Tx Emergency Kill-Switch
+                  05 | 1-Tx Emergency Kill-Switch
                 </span>
                 <h2 className="text-base font-semibold text-[#15171c]">
                   {revoked

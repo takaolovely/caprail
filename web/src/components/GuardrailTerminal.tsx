@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
+  Activity,
   AlertTriangle,
   ArrowRight,
   CheckCircle2,
@@ -9,13 +10,19 @@ import {
   ExternalLink,
   Lock,
   ShieldAlert,
+  Terminal,
+  TrendingDown,
+  TrendingUp,
 } from "lucide-react";
 import { CeloLogo, UniswapLogo, UsdcLogo } from "./BrandIcons.js";
 import type { AppRunMode } from "./TopBar.js";
 import {
   formatUsdcDisplay,
+  runTrailingSandboxScenario,
   shortenAddress,
   type CalldataPreview,
+  type TrailingSandboxScenarioId,
+  type TrailingSandboxScenarioRun,
   type WalletExecutionResult,
 } from "../lib/sandboxBridge.js";
 
@@ -42,6 +49,56 @@ interface GuardrailTerminalProps {
   isExecuting: boolean;
 }
 
+const SCENARIO_BUTTONS: readonly {
+  id: TrailingSandboxScenarioId;
+  label: string;
+  tag: string;
+  kind: "STRATEGY" | "RED_TEAM";
+}[] = [
+  {
+    id: "crash-bounce",
+    label: "Crash & Bounce (Dip 2x)",
+    tag: "Trailing Buy",
+    kind: "STRATEGY",
+  },
+  {
+    id: "pump-pullback",
+    label: "Pump & Pullback (TP 50%)",
+    tag: "Trailing Sell",
+    kind: "STRATEGY",
+  },
+  {
+    id: "redteam-gas-floor",
+    label: "Attack: Drain Gas Floor",
+    tag: "Red-Team",
+    kind: "RED_TEAM",
+  },
+  {
+    id: "redteam-daily-cap",
+    label: "Attack: Dip Overload Cap",
+    tag: "Red-Team",
+    kind: "RED_TEAM",
+  },
+];
+
+function badgeStyleForAction(action: string): string {
+  if (
+    action === "EXECUTE_DIP_BUY" ||
+    action === "EXECUTE_TAKE_PROFIT" ||
+    action === "EXECUTE_BASE_DCA"
+  ) {
+    return "bg-[#e4f5eb] text-[#21744e]";
+  }
+  if (
+    action === "BLOCKED_GAS_FLOOR" ||
+    action === "BLOCKED_DAILY_CAP" ||
+    action === "DEFER_DIP_COOLDOWN"
+  ) {
+    return "bg-[#ffece9] text-[#a8342a]";
+  }
+  return "bg-[#fef3c7] text-[#92400e]";
+}
+
 export function GuardrailTerminal({
   runMode,
   perTxCapUsdc,
@@ -63,6 +120,10 @@ export function GuardrailTerminal({
   isExecuting,
 }: GuardrailTerminalProps) {
   const [calldataOpen, setCalldataOpen] = useState(false);
+  const [scenarioRun, setScenarioRun] =
+    useState<TrailingSandboxScenarioRun>(() =>
+      runTrailingSandboxScenario("crash-bounce"),
+    );
 
   const remainingPct =
     totalCapUnits > 0n
@@ -72,6 +133,10 @@ export function GuardrailTerminal({
         )
       : 0;
   const usedPct = Math.max(0, Math.min(100, 100 - remainingPct));
+
+  function handleRunScenario(id: TrailingSandboxScenarioId) {
+    setScenarioRun(runTrailingSandboxScenario(id));
+  }
 
   return (
     <motion.section
@@ -155,11 +220,11 @@ export function GuardrailTerminal({
           </div>
         </div>
 
-        {/* STEP 1 · SET BOT LIMITS */}
+        {/* STEP 1 | SET BOT LIMITS */}
         <div className="space-y-3">
           <div className="flex items-center justify-between">
             <span className="font-numeric text-[10px] font-semibold tracking-[0.06em] text-[#5d7166] uppercase">
-              STEP 1 · SET BOT LIMITS
+              STEP 1 | SET BOT LIMITS
             </span>
             <span className="font-numeric text-[10px] text-[#5d7166]">
               Pre-flight + Altana KeyStore
@@ -213,11 +278,11 @@ export function GuardrailTerminal({
           </div>
         </div>
 
-        {/* STEP 2 · AUTO-DCA STRATEGY */}
+        {/* STEP 2 | AUTO-DCA STRATEGY */}
         <div className="space-y-3">
           <div className="flex items-center justify-between">
             <span className="font-numeric text-[10px] font-semibold tracking-[0.06em] text-[#5d7166] uppercase">
-              STEP 2 · AUTO-DCA SWAP
+              STEP 2 | AUTO-DCA SWAP
             </span>
             <span className="inline-flex items-center gap-1.5 font-numeric text-[10px] text-[#5d7166]">
               <UniswapLogo size={13} />
@@ -235,7 +300,7 @@ export function GuardrailTerminal({
                 <span className="inline-flex items-center gap-1 rounded-full border border-[#e3e6eb] bg-[#f2f4ef] px-2 py-0.5 font-numeric text-[10px] text-[#5d7166]">
                   <UsdcLogo size={12} />
                   <span>USDC</span>
-                  <span>-&gt;</span>
+                  <span>{"->"}</span>
                   <CeloLogo size={12} />
                   <span>CELO</span>
                 </span>
@@ -280,7 +345,7 @@ export function GuardrailTerminal({
               <span>Session Revoked: Execution Locked</span>
             </>
           ) : isExecuting ? (
-            <span>Evaluating Guardrails &amp; Encoding Calldata…</span>
+            <span>Evaluating Guardrails & Encoding Calldata...</span>
           ) : (
             <>
               <span>Execute Guarded Auto-DCA (${dcaAmountUsdc.toFixed(2)} USDC)</span>
@@ -372,6 +437,165 @@ export function GuardrailTerminal({
           </div>
         )}
 
+        {/* STEP 3 | TRAILING ENGINE & RED-TEAM SIMULATOR */}
+        <div
+          id="judge-trailing-lab"
+          className="scroll-mt-28 space-y-3 rounded-[16px] border border-[#10372a]/35 bg-[#f8faf7] p-4 shadow-[0_2px_10px_rgba(16,55,42,0.06)]"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <Terminal className="h-3.5 w-3.5 text-[#10372a]" />
+              <span className="font-numeric text-[10px] font-semibold tracking-[0.06em] text-[#10372a] uppercase">
+                STEP 3 | TRAILING ENGINE & RED-TEAM SIMULATOR (0 GAS)
+              </span>
+            </div>
+            <span className="font-numeric text-[10px] text-[#5d7166]">
+              Live Pure-TS Evaluator
+            </span>
+          </div>
+
+          <p className="text-[11px] leading-relaxed text-[#5d7166]">
+            Stress-test CapRail v2 trailing strategies and Altana guardrails without
+            connecting a wallet or waiting for market moves.
+          </p>
+
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            {SCENARIO_BUTTONS.map((btn) => {
+              const active = scenarioRun?.id === btn.id;
+              const isRedTeam = btn.kind === "RED_TEAM";
+              return (
+                <button
+                  key={btn.id}
+                  type="button"
+                  onClick={() => handleRunScenario(btn.id)}
+                  className={`flex cursor-pointer items-center justify-between gap-2 rounded-[12px] border px-3 py-2.5 text-left transition-all ${
+                    active
+                      ? isRedTeam
+                        ? "border-[#a8342a] bg-[#a8342a] text-[#ffffff]"
+                        : "border-[#10372a] bg-[#10372a] text-[#ffffff]"
+                      : "border-[#e3e6eb] bg-[#ffffff] text-[#15171c] hover:border-[#10372a]/50"
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold">
+                    {btn.id === "crash-bounce" ? (
+                      <TrendingDown className="h-3.5 w-3.5 shrink-0" />
+                    ) : btn.id === "pump-pullback" ? (
+                      <TrendingUp className="h-3.5 w-3.5 shrink-0" />
+                    ) : (
+                      <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
+                    )}
+                    <span>{btn.label}</span>
+                  </span>
+                  <span
+                    className={`shrink-0 rounded-full px-2 py-0.5 font-numeric text-[9.5px] font-semibold ${
+                      active
+                        ? "bg-[#ffffff]/20 text-[#ffffff]"
+                        : isRedTeam
+                          ? "bg-[#ffece9] text-[#a8342a]"
+                          : "bg-[#e4f5eb] text-[#21744e]"
+                    }`}
+                  >
+                    {btn.tag}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <AnimatePresence mode="wait">
+            {scenarioRun !== null && (
+              <motion.div
+                key={scenarioRun.id}
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4 }}
+                transition={{ duration: 0.22, ease: EASE_OUT_EXPO }}
+                className="space-y-2.5 rounded-[14px] border border-[#e3e6eb] bg-[#ffffff] p-3.5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e3e6eb] pb-2">
+                  <div>
+                    <p className="text-xs font-semibold text-[#15171c]">
+                      {scenarioRun.title}
+                    </p>
+                    <p className="mt-0.5 text-[10.5px] text-[#5d7166]">
+                      {scenarioRun.subtitle}
+                    </p>
+                  </div>
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 font-numeric text-[10px] font-semibold ${
+                      scenarioRun.policyDiff.mode === "BOUNDED_2_WAY"
+                        ? "bg-[#fef3c7] text-[#92400e]"
+                        : "bg-[#e4f5eb] text-[#21744e]"
+                    }`}
+                  >
+                    {scenarioRun.policyDiff.mode}
+                  </span>
+                </div>
+
+                {/* Tick-by-tick deterministic trace */}
+                <div className="space-y-1.5">
+                  {scenarioRun.logs.map((step) => (
+                    <div
+                      key={step.tickIndex}
+                      className="rounded-[10px] border border-[#e3e6eb] bg-[#f8faf7] p-2.5 text-[11px]"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-1.5 font-numeric">
+                        <span className="font-semibold text-[#15171c]">
+                          T{step.tickIndex} | ${step.spotPrice.toFixed(2)} |{" "}
+                          {step.label}
+                        </span>
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[9.5px] font-semibold ${badgeStyleForAction(
+                            step.result.action,
+                          )}`}
+                        >
+                          {step.result.action}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-[10.5px] leading-snug text-[#5d7166]">
+                        {step.result.reason}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Final State Summary */}
+                <div className="grid grid-cols-2 gap-2 rounded-[10px] bg-[#f2f4ef] p-2.5 font-numeric text-[10.5px] sm:grid-cols-4">
+                  <div>
+                    <span className="block text-[#5d7166]">USDC Balance</span>
+                    <strong className="text-[#15171c]">
+                      ${scenarioRun.finalUsdcBalance.toFixed(2)}
+                    </strong>
+                  </div>
+                  <div>
+                    <span className="block text-[#5d7166]">Wallet CELO</span>
+                    <strong className="text-[#15171c]">
+                      {scenarioRun.finalWalletCeloBalance.toFixed(2)} CELO
+                    </strong>
+                  </div>
+                  <div>
+                    <span className="block text-[#5d7166]">Avg Entry</span>
+                    <strong className="text-[#15171c]">
+                      {scenarioRun.finalState.avgEntryPrice !== null
+                        ? `$${scenarioRun.finalState.avgEntryPrice.toFixed(4)}`
+                        : "-"}
+                    </strong>
+                  </div>
+                  <div>
+                    <span className="block text-[#5d7166]">Gas Floor</span>
+                    <strong className="inline-flex items-center gap-1 text-[#21744e]">
+                      <Activity className="h-3 w-3" />
+                      {scenarioRun.finalWalletCeloBalance >= 1.0
+                        ? "INTACT (>=1)"
+                        : "N/A"}
+                    </strong>
+                  </div>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+
         {/* Collapsible Raw Calldata Inspector */}
         <div className="overflow-hidden rounded-[16px] border border-[#e3e6eb] bg-[#f2f4ef]">
           <button
@@ -383,7 +607,7 @@ export function GuardrailTerminal({
             <div className="flex min-w-0 items-center gap-2 text-xs font-medium text-[#15171c]">
               <Code2 className="h-3.5 w-3.5 shrink-0 text-[#10372a]" />
               <span className="truncate">
-                Inspect Raw Calldata (ERC-8021 Verified) ·{" "}
+                Inspect Raw Calldata (ERC-8021 Verified) |{" "}
                 <span className="font-numeric text-[11px] text-[#5d7166]">
                   {calldataPreview.functionLabel}
                 </span>
@@ -393,7 +617,7 @@ export function GuardrailTerminal({
             <div className="flex shrink-0 items-center gap-2">
               <span className="inline-flex items-center rounded-full bg-[#e4f5eb] px-2.5 py-0.5 font-numeric text-[10px] font-semibold text-[#21744e]">
                 {calldataPreview.decodedVerified
-                  ? `✓ ${calldataPreview.attributionCode}`
+                  ? `Verified ${calldataPreview.attributionCode}`
                   : "unverified"}
               </span>
               <ChevronDown
@@ -454,7 +678,7 @@ export function GuardrailTerminal({
                     <p className="flex items-center gap-1.5 text-[11px] text-[#5d7166]">
                       <AlertTriangle className="h-3 w-3 shrink-0" />
                       <span>
-                        Sandbox verifies policy &amp; ERC-8021 calldata locally (zero gas).
+                        Sandbox verifies policy & ERC-8021 calldata locally (zero gas).
                         Live Celo Mainnet receipts are verified in Step 03 below.
                       </span>
                     </p>

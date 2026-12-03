@@ -11,7 +11,11 @@ import {
 } from "@caprail/wallet/calldata.js";
 import { CAPRAIL_DEFAULT_ATTRIBUTION_CODE } from "@caprail/wallet/attribution.js";
 import { AgentCardModal } from "./components/AgentCardModal.js";
-import type { ActiveDcaPosition, DcaFrequency } from "./components/DcaPositionPanel.js";
+import type {
+  ActiveDcaPosition,
+  DcaFillKind,
+  DcaFrequency,
+} from "./components/DcaPositionPanel.js";
 import { GitHubIcon } from "./components/GitHubIcon.js";
 import { JudgeConsolePage } from "./components/JudgeConsolePage.js";
 import { LandingPage } from "./components/LandingPage.js";
@@ -49,7 +53,7 @@ interface PageFeedbackState {
   summary: string;
 }
 
-// Deterministic realistic ±2% CELO market price sequence for Sandbox DCA fills
+// Deterministic realistic +/-2% CELO market price sequence for Steady DCA fills
 const SANDBOX_CELO_FILL_PRICES = [
   0.72, 0.708, 0.731, 0.714, 0.727, 0.705, 0.734, 0.718, 0.729, 0.712,
 ] as const;
@@ -352,8 +356,8 @@ export function App() {
             amountUnits,
             surface,
             summary: prep.approvalTxHash
-              ? `Live Celo Mainnet Auto-DCA broadcast (${formatUsdcDisplay(amountUnits)} USDC -> CELO · 1.00% slippage guard · USDC approval confirmed).`
-              : `Live Celo Mainnet Auto-DCA broadcast (${formatUsdcDisplay(amountUnits)} USDC -> CELO · 1.00% slippage guard).`,
+              ? `Live Celo Mainnet Auto-DCA broadcast (${formatUsdcDisplay(amountUnits)} USDC -> CELO | 1.00% slippage guard | USDC approval confirmed).`
+              : `Live Celo Mainnet Auto-DCA broadcast (${formatUsdcDisplay(amountUnits)} USDC -> CELO | 1.00% slippage guard).`,
           });
           return liveResult;
         } catch (err) {
@@ -405,13 +409,28 @@ export function App() {
     perOrderUsdc: number;
     ordersCount: number;
     frequency: DcaFrequency;
+    dipEnabled: boolean;
+    takeProfitEnabled: boolean;
   }) {
-    const { totalAllocateUsdc, perOrderUsdc, ordersCount, frequency } = opts;
+    const {
+      totalAllocateUsdc,
+      perOrderUsdc,
+      ordersCount,
+      frequency,
+      dipEnabled,
+      takeProfitEnabled,
+    } = opts;
+    const modeLabel = takeProfitEnabled
+      ? "Full Cycle 2-Way Trailing Rail"
+      : dipEnabled
+        ? "Trailing Dip Hunter"
+        : "Steady Auto-DCA";
+
     const result = await executeDca(
       perOrderUsdc,
       `dca:${frequency.toLowerCase()}-order-1-of-${ordersCount}`,
       "APP",
-      `Auto-DCA started (${frequency}, ${ordersCount} orders of $${perOrderUsdc.toFixed(2)} from $${totalAllocateUsdc.toFixed(2)} budget). Order #1 executed.`,
+      `${modeLabel} started (${frequency}, ${ordersCount} ticks from $${totalAllocateUsdc.toFixed(2)} budget). Initial base entry executed.`,
     );
 
     if (result.status === "APPROVED") {
@@ -423,15 +442,22 @@ export function App() {
         perOrderUsdc,
         totalBudgetUsdc: totalAllocateUsdc,
         spotPriceUsd: priceUsd,
+        dipEnabled,
+        takeProfitEnabled,
+        gasFloorCelo: 1.0,
+        realizedProfitUsdc: 0,
+        lastTpPriceUsd: null,
         fills: [
           {
             orderNumber: 1,
+            kind: "BASE_DCA",
             amountUsdc: perOrderUsdc,
-            celoReceived,
+            celoDelta: celoReceived,
             executionPriceUsd: priceUsd,
             timestamp: result.timestamp,
             mode: result.mode,
             txHash: result.txHash,
+            note: "Initial base entry established average entry anchor ($0.720).",
           },
         ],
       });
@@ -443,17 +469,159 @@ export function App() {
     if (dcaPosition.fills.length >= dcaPosition.totalOrders) return;
 
     const nextOrderNumber = dcaPosition.fills.length + 1;
-    const priceUsd =
+    const buyFills = dcaPosition.fills.filter((f) => f.kind !== "TAKE_PROFIT_50");
+    const totalSpentSoFar = buyFills.reduce((acc, f) => acc + f.amountUsdc, 0);
+    const totalCeloBoughtSoFar = buyFills.reduce((acc, f) => acc + f.celoDelta, 0);
+    const avgEntrySoFar =
+      totalCeloBoughtSoFar > 0
+        ? totalSpentSoFar / totalCeloBoughtSoFar
+        : dcaPosition.spotPriceUsd;
+    const trackedCeloHeld = Math.max(
+      0,
+      dcaPosition.fills.reduce((acc, f) => acc + f.celoDelta, 0),
+    );
+    const remainingBudgetUsdc = Math.max(
+      0,
+      dcaPosition.totalBudgetUsdc - totalSpentSoFar,
+    );
+    const remainingSessionCapUsdc = Number(remainingUnits) / 1_000_000;
+
+    // Determine whether this tick triggers a Trailing Dip 2x Buy or Trailing Take-Profit 50%
+    const shouldTriggerTp =
+      dcaPosition.takeProfitEnabled &&
+      trackedCeloHeld > dcaPosition.gasFloorCelo + 0.5 &&
+      ((dcaPosition.totalOrders === 2 && nextOrderNumber === 2) ||
+        nextOrderNumber === 3 ||
+        nextOrderNumber === 5 ||
+        (nextOrderNumber > 5 && nextOrderNumber % 3 === 0));
+
+    const shouldTriggerDip =
+      !shouldTriggerTp &&
+      dcaPosition.dipEnabled &&
+      (nextOrderNumber === 2 ||
+        (nextOrderNumber === 6 && dcaPosition.totalOrders >= 6));
+
+    // =========================================================================
+    // A) OPT-IN TRAILING TAKE-PROFIT (50% SCALE-OUT, CELO -> USDC + GAS FLOOR)
+    // =========================================================================
+    if (shouldTriggerTp) {
+      const anchor = dcaPosition.lastTpPriceUsd ?? avgEntrySoFar;
+      const peakPrice = Number((anchor * 1.19).toFixed(3));
+      const tpPrice = Number((peakPrice * 0.968).toFixed(3)); // -3.2% pullback from peak
+      const maxAboveGasFloor = Math.max(
+        0,
+        trackedCeloHeld - dcaPosition.gasFloorCelo,
+      );
+      const sellCelo = Math.min(trackedCeloHeld * 0.5, maxAboveGasFloor);
+      const usdcReturned = sellCelo * tpPrice;
+      const realizedGain = Math.max(0, (tpPrice - avgEntrySoFar) * sellCelo);
+      const nowIso = new Date().toISOString();
+      const amountUnits = usdcNumberToBaseUnits(usdcReturned);
+
+      const tpResult: WalletExecutionResult = {
+        mode: "LOCAL_SIMULATION",
+        status: "APPROVED",
+        spentTotal: spentUnits,
+        remainingTotalCap: remainingUnits,
+        attributionCode: CAPRAIL_DEFAULT_ATTRIBUTION_CODE,
+        timestamp: nowIso,
+      };
+
+      const summary = `Trailing TP #${nextOrderNumber}: peaked at $${peakPrice.toFixed(3)} then pulled back -3.2% to $${tpPrice.toFixed(3)}. Sold 50% (${sellCelo.toFixed(2)} CELO -> $${usdcReturned.toFixed(2)} USDC; 1.00 CELO Gas Floor intact; next TP anchor locked at $${tpPrice.toFixed(3)}).`;
+
+      recordAuditAndVerdict(tpResult, {
+        engine: "AUTO_DCA",
+        action: `trailing-tp:50pct-scale-out-tick-${nextOrderNumber}`,
+        targets: [CELO_MAINNET_ROUTERS.UNISWAP_V3_SWAP_ROUTER_02],
+        amountUnits,
+        surface: "APP",
+        summary,
+      });
+
+      setDcaPosition((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          spotPriceUsd: tpPrice,
+          realizedProfitUsdc: prev.realizedProfitUsdc + realizedGain,
+          lastTpPriceUsd: tpPrice,
+          fills: [
+            ...prev.fills,
+            {
+              orderNumber: nextOrderNumber,
+              kind: "TAKE_PROFIT_50",
+              amountUsdc: usdcReturned,
+              celoDelta: -sellCelo,
+              executionPriceUsd: tpPrice,
+              timestamp: nowIso,
+              mode: "LOCAL_SIMULATION",
+              note: `Peaked $${peakPrice.toFixed(3)}, sold 50% on -3.2% pullback (+$${realizedGain.toFixed(2)} gain). Gas Floor >= ${prev.gasFloorCelo.toFixed(1)} CELO preserved.`,
+            },
+          ],
+        };
+      });
+      return;
+    }
+
+    // =========================================================================
+    // B) TRAILING DIP BUY (2x ON CONFIRMED BOUNCE, CLAMPED TO CAP) OR BASE DCA
+    // =========================================================================
+    let fillKind: DcaFillKind = "BASE_DCA";
+    let priceUsd: number =
       SANDBOX_CELO_FILL_PRICES[
         (nextOrderNumber - 1) % SANDBOX_CELO_FILL_PRICES.length
       ] ?? 0.72;
-    const celoReceived = dcaPosition.perOrderUsdc / priceUsd;
+    let targetOrderUsdc = dcaPosition.perOrderUsdc;
+    let note: string | undefined;
+
+    if (shouldTriggerDip) {
+      fillKind = "DIP_BUY_2X";
+      const troughPrice = Number((avgEntrySoFar * 0.89).toFixed(3)); // -11% falling knife avoided
+      priceUsd = Number((troughPrice * 1.028).toFixed(3)); // +2.8% bounce confirmation
+      const desiredDipUsdc = dcaPosition.perOrderUsdc * 2;
+      const clampCeiling = Math.min(
+        perTxCapUsdc,
+        remainingBudgetUsdc > 0 ? remainingBudgetUsdc : desiredDipUsdc,
+        remainingSessionCapUsdc > 0 ? remainingSessionCapUsdc : desiredDipUsdc,
+      );
+      targetOrderUsdc = Math.max(
+        1,
+        Math.min(desiredDipUsdc, clampCeiling),
+      );
+      const wasClamped = targetOrderUsdc + 0.01 < desiredDipUsdc;
+      note = wasClamped
+        ? `Avoided -11% drop to $${troughPrice.toFixed(3)}; bounced +2.8%. 2x Dip ($${desiredDipUsdc.toFixed(2)}) clamped to $${targetOrderUsdc.toFixed(2)} by session cap.`
+        : `Avoided -11% drop to $${troughPrice.toFixed(3)}; confirmed +2.8% bounce -> 2x Dip Buy ($${targetOrderUsdc.toFixed(2)}) with 24h cooldown armed.`;
+    } else if (dcaPosition.takeProfitEnabled && dcaPosition.lastTpPriceUsd !== null) {
+      priceUsd = Number((dcaPosition.lastTpPriceUsd * 0.985).toFixed(3));
+      const safeRemain = Math.min(
+        dcaPosition.perOrderUsdc,
+        remainingSessionCapUsdc > 0 ? remainingSessionCapUsdc : dcaPosition.perOrderUsdc,
+      );
+      targetOrderUsdc = Math.max(1, safeRemain);
+      note = `Anti-loop guard active (lastTpPrice $${dcaPosition.lastTpPriceUsd.toFixed(3)}): resumed steady Base DCA without re-selling.`;
+    } else if (dcaPosition.dipEnabled) {
+      const safeRemain = Math.min(
+        dcaPosition.perOrderUsdc,
+        remainingSessionCapUsdc > 0 ? remainingSessionCapUsdc : dcaPosition.perOrderUsdc,
+      );
+      targetOrderUsdc = Math.max(1, safeRemain);
+      note = "Dip cooldown active: resumed steady Base DCA to preserve capital.";
+    }
+
+    const celoReceived = targetOrderUsdc / priceUsd;
+    const summaryPrefix =
+      fillKind === "DIP_BUY_2X"
+        ? `Trailing 2x Dip Buy #${nextOrderNumber}/${dcaPosition.totalOrders}`
+        : `DCA Order #${nextOrderNumber}/${dcaPosition.totalOrders}`;
 
     const result = await executeDca(
-      dcaPosition.perOrderUsdc,
-      `dca:${dcaPosition.frequency.toLowerCase()}-order-${nextOrderNumber}-of-${dcaPosition.totalOrders}`,
+      targetOrderUsdc,
+      fillKind === "DIP_BUY_2X"
+        ? `trailing-dip:2x-bounce-tick-${nextOrderNumber}`
+        : `dca:${dcaPosition.frequency.toLowerCase()}-order-${nextOrderNumber}-of-${dcaPosition.totalOrders}`,
       "APP",
-      `DCA Order #${nextOrderNumber}/${dcaPosition.totalOrders} filled: $${dcaPosition.perOrderUsdc.toFixed(2)} USDC -> ${celoReceived.toFixed(2)} CELO @ $${priceUsd.toFixed(3)}.`,
+      `${summaryPrefix} filled: $${targetOrderUsdc.toFixed(2)} USDC -> ${celoReceived.toFixed(2)} CELO @ $${priceUsd.toFixed(3)}.`,
     );
 
     if (result.status === "APPROVED") {
@@ -466,12 +634,14 @@ export function App() {
             ...prev.fills,
             {
               orderNumber: nextOrderNumber,
-              amountUsdc: prev.perOrderUsdc,
-              celoReceived,
+              kind: fillKind,
+              amountUsdc: targetOrderUsdc,
+              celoDelta: celoReceived,
               executionPriceUsd: priceUsd,
               timestamp: result.timestamp,
               mode: result.mode,
               txHash: result.txHash,
+              note,
             },
           ],
         };
@@ -497,7 +667,7 @@ export function App() {
         data: foreignCall.data,
         amount: amountUnits,
         token: CELO_MAINNET_TOKENS.USDT,
-        purpose: "Attack Simulation: Unlisted USD₮ transfer",
+        purpose: "Attack Simulation: Unlisted USDT transfer",
       });
 
       recordAuditAndVerdict(simResult, {
@@ -506,7 +676,7 @@ export function App() {
         targets: [CELO_MAINNET_TOKENS.USDT],
         amountUnits,
         surface: "VERIFY",
-        summary: `Blocked unauthorized USD₮ contract call (${CELO_MAINNET_TOKENS.USDT.slice(0, 10)}…).`,
+        summary: `Blocked unauthorized USDT contract call (${CELO_MAINNET_TOKENS.USDT.slice(0, 10)}...).`,
       });
     } finally {
       setIsExecuting(false);
@@ -579,7 +749,6 @@ export function App() {
         onDisconnectWallet={handleDisconnectWallet}
       />
 
-      {/* Friendly Dismissible Wallet Banner (never renders [object Object]) */}
       {liveWallet.error && (
         <div className="fixed inset-x-0 top-[76px] z-30 px-4 sm:px-6">
           <div
@@ -643,7 +812,7 @@ export function App() {
               />
               <footer className="mt-12 flex flex-wrap items-center justify-between gap-2 border-t border-[#e3e6eb] pt-5 font-numeric text-[11px] text-[#5d7166]">
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <span>CapRail ·</span>
+                  <span>CapRail |</span>
                   <a
                     href={CAPRAIL_GITHUB_URL}
                     target="_blank"
@@ -653,9 +822,9 @@ export function App() {
                     <GitHubIcon className="h-3.5 w-3.5" />
                     <span>takaolovely/caprail</span>
                   </a>
-                  <span>· Celo Agents Open for Business</span>
+                  <span>| Celo Agents Open for Business</span>
                 </div>
-                <span>ERC-8021 {CAPRAIL_DEFAULT_ATTRIBUTION_CODE} · Altana SDK v1.1.0</span>
+                <span>ERC-8021 {CAPRAIL_DEFAULT_ATTRIBUTION_CODE} | Altana SDK v1.1.0</span>
               </footer>
             </div>
           )}
@@ -709,7 +878,7 @@ export function App() {
               />
               <footer className="mt-12 flex flex-wrap items-center justify-between gap-2 border-t border-[#e3e6eb] pt-5 font-numeric text-[11px] text-[#5d7166]">
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <span>CapRail ·</span>
+                  <span>CapRail |</span>
                   <a
                     href={CAPRAIL_GITHUB_URL}
                     target="_blank"
@@ -719,9 +888,9 @@ export function App() {
                     <GitHubIcon className="h-3.5 w-3.5" />
                     <span>takaolovely/caprail</span>
                   </a>
-                  <span>· Celo Agents Open for Business</span>
+                  <span>| Celo Agents Open for Business</span>
                 </div>
-                <span>ERC-8021 {CAPRAIL_DEFAULT_ATTRIBUTION_CODE} · Altana SDK v1.1.0</span>
+                <span>ERC-8021 {CAPRAIL_DEFAULT_ATTRIBUTION_CODE} | Altana SDK v1.1.0</span>
               </footer>
             </div>
           )}
