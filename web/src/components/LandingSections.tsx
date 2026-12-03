@@ -28,8 +28,8 @@ import { CAPRAIL_METADATA, VERIFIED_MAINNET_PROOFS } from "../data/mainnetProof.
 const EASE_OUT_EXPO = [0.22, 1, 0.36, 1] as const;
 
 /* ============================================================================
- * SECTION 01: INTERACTIVE LIVE GUARDRAIL BOARD PREVIEW ("One calm board")
- * ========================================================================== */
+   SECTION 01: INTERACTIVE LIVE GUARDRAIL BOARD PREVIEW ("One calm board")
+========================================================================== */
 
 type BoardFilter = "ALL" | "AUTO_DCA" | "BLOCKED";
 
@@ -48,51 +48,61 @@ const BOARD_EVENTS: readonly BoardEventRow[] = [
   {
     id: "ev-1",
     category: "AUTO_DCA",
-    title: "Auto-DCA · USDC -> CELO",
-    detail: "SwapRouter02 · slippage 42 bps · within $50/tx cap",
-    amount: "$25.00",
+    title: "Trailing Dip Buy (2x) | USDC -> CELO",
+    detail: "Confirmed +2% bounce below avg entry | 24h cooldown armed | clamped to cap",
+    amount: "$20.00",
     status: "APPROVED",
-    tag: "ERC-8021 ✓",
+    tag: "ERC-8021 OK",
     time: "12s ago",
   },
   {
     id: "ev-2",
     category: "AUTO_DCA",
-    title: "Scheduled Daily Auto-DCA",
-    detail: "SwapRouter02 · on-chain quote floor 99.0% · 0.01% pool",
-    amount: "$20.00",
+    title: "Opt-in Trailing TP (50%) | CELO -> USDC",
+    detail: "Pulled back -3% from peak | lastTpPrice locked | >= 1.00 CELO Gas Floor intact",
+    amount: "$25.00",
     status: "APPROVED",
-    tag: "ERC-8021 ✓",
+    tag: "BOUNDED_2_WAY",
     time: "1m ago",
   },
   {
     id: "ev-3",
     category: "BLOCKED",
-    title: "Over-Cap Swap Blocked",
-    detail: "Requested $60.00 > $50.00 per-tx limit · spend_limit_exceeded",
+    title: "Gas Floor Drain Blocked",
+    detail: "Agent attempted TP sell below mandatory 1.00 CELO gas reserve",
+    amount: "$1.00",
+    status: "BLOCKED",
+    tag: "GAS_FLOOR_GUARD",
+    time: "2m ago",
+  },
+  {
+    id: "ev-4",
+    category: "BLOCKED",
+    title: "Over-Cap Dip Swap Blocked",
+    detail: "Requested $60.00 > $50.00 per-tx limit | spend_limit_exceeded",
     amount: "$60.00",
     status: "BLOCKED",
     tag: "EXCEEDS_PER_TX_CAP",
     time: "3m ago",
   },
   {
-    id: "ev-4",
+    id: "ev-5",
     category: "BLOCKED",
-    title: "Unlisted USD₮ Transfer Blocked",
-    detail: "Contract 0x4806…3D5e not in session allowedTargets",
+    title: "Unlisted USDT Transfer Blocked",
+    detail: "Contract 0x4806...3D5e not in session allowedTargets",
     amount: "$10.00",
     status: "BLOCKED",
     tag: "call_not_permitted",
     time: "4m ago",
   },
   {
-    id: "ev-5",
+    id: "ev-6",
     category: "AUTO_DCA",
-    title: "Scheduled Hourly DCA Run",
-    detail: `Interval verified (3600s) · ERC-8021 ${CAPRAIL_METADATA.attributionCode}`,
+    title: "Scheduled Base Auto-DCA Run",
+    detail: `SwapRouter02 0x04e45aaf | ERC-8021 ${CAPRAIL_METADATA.attributionCode}`,
     amount: "$15.00",
     status: "APPROVED",
-    tag: "ERC-8021 ✓",
+    tag: "ERC-8021 OK",
     time: "1h ago",
   },
 ];
@@ -102,20 +112,20 @@ const BOARD_METRICS: Record<
   readonly { label: string; value: number; prefix?: string; suffix?: string }[]
 > = {
   ALL: [
-    { label: "Total Evaluated", value: 5 },
+    { label: "Total Evaluated", value: 6 },
     { label: "Approved Volume", value: 60, prefix: "$", suffix: ".00" },
-    { label: "Attacks Blocked", value: 2 },
+    { label: "Attacks Blocked", value: 3 },
     { label: "Policy Adherence", value: 100, suffix: "%" },
   ],
   AUTO_DCA: [
-    { label: "DCA Runs", value: 3 },
+    { label: "Trailing & DCA Runs", value: 3 },
     { label: "Swapped Volume", value: 60, prefix: "$", suffix: ".00" },
-    { label: "Max Slippage", value: 100, suffix: " bps" },
+    { label: "Gas Floor Reserve", value: 1, suffix: " CELO" },
     { label: "Router Guard", value: 100, suffix: "%" },
   ],
   BLOCKED: [
-    { label: "Blocked Intents", value: 2 },
-    { label: "USDC Protected", value: 70, prefix: "$", suffix: ".00" },
+    { label: "Blocked Intents", value: 3 },
+    { label: "Value Protected", value: 71, prefix: "$", suffix: ".00" },
     { label: "Leakage", value: 0, prefix: "$", suffix: ".00" },
     { label: "KeyStore Rejections", value: 100, suffix: "%" },
   ],
@@ -173,7 +183,10 @@ export function LiveBoardPreviewSection() {
   const metrics = BOARD_METRICS[filter];
 
   return (
-    <section aria-label="Interactive live guardrail board preview" className="space-y-6">
+    <section
+      aria-label="Interactive live guardrail board preview"
+      className="space-y-6"
+    >
       <div className="space-y-3">
         <div className="flex items-center gap-2.5">
           <span className="rounded-full bg-[#e6ece4] px-2.5 py-0.5 font-numeric text-[11px] font-semibold text-[#10372a]">
@@ -185,9 +198,12 @@ export function LiveBoardPreviewSection() {
         </div>
 
         <h2 className="max-w-3xl text-2xl font-medium tracking-[-0.03em] sm:text-4xl">
-          <span className="text-[#15171c]">Every Auto-DCA swap and blocked attack in one ledger.</span>{" "}
+          <span className="text-[#15171c]">
+            Every Trailing DCA swap and blocked attack in one ledger.
+          </span>{" "}
           <span className="text-[#5d7166]">
-            Filter live agent telemetry before a single dollar leaves your wallet.
+            Inspect deterministic policy verdicts before a single dollar leaves
+            your wallet.
           </span>
         </h2>
       </div>
@@ -207,9 +223,19 @@ export function LiveBoardPreviewSection() {
             <div className="space-y-1">
               {(
                 [
-                  { id: "ALL", label: "All Events", count: 5, icon: Activity },
-                  { id: "AUTO_DCA", label: "Auto-DCA Swaps", count: 3, icon: Repeat },
-                  { id: "BLOCKED", label: "Blocked Attacks", count: 2, icon: ShieldAlert },
+                  { id: "ALL", label: "All Events", count: 6, icon: Activity },
+                  {
+                    id: "AUTO_DCA",
+                    label: "DCA & Trailing",
+                    count: 3,
+                    icon: Repeat,
+                  },
+                  {
+                    id: "BLOCKED",
+                    label: "Blocked Attacks",
+                    count: 3,
+                    icon: ShieldAlert,
+                  },
                 ] as const
               ).map((item) => {
                 const active = filter === item.id;
@@ -253,7 +279,7 @@ export function LiveBoardPreviewSection() {
             <div className="mt-5 hidden rounded-[12px] border border-[#e3e6eb] bg-[#ffffff] p-3 text-[11px] lg:block">
               <p className="font-semibold text-[#15171c]">Session Policy</p>
               <p className="mt-1 font-numeric text-[#5d7166]">
-                Cap: $50/tx · $100 total
+                Cap: $50/tx | Gas Floor: 1 CELO
               </p>
               <p className="mt-0.5 font-numeric text-[#21744e]">
                 Tag: {CAPRAIL_METADATA.attributionCode}
@@ -263,7 +289,6 @@ export function LiveBoardPreviewSection() {
 
           {/* Right Live Metrics + Filtered Feed */}
           <div className="p-5 lg:col-span-9">
-            {/* 4 Rolling Count-Up KPI Cards */}
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
               {metrics.map((m) => (
                 <div
@@ -282,7 +307,6 @@ export function LiveBoardPreviewSection() {
               ))}
             </div>
 
-            {/* Filtered Status Event Rows */}
             <div className="mt-4 divide-y divide-[#e3e6eb] rounded-[14px] border border-[#e3e6eb]">
               <AnimatePresence mode="popLayout">
                 {filteredEvents.map((ev) => (
@@ -348,29 +372,29 @@ export function LiveBoardPreviewSection() {
 }
 
 /* ============================================================================
- * SECTION 02: OPPOSITE-DIRECTION 2-ROW PROTOCOL MARQUEE
- * ========================================================================== */
+   SECTION 02: OPPOSITE-DIRECTION 2-ROW PROTOCOL MARQUEE
+========================================================================== */
 
 const MARQUEE_ROW_1 = [
   { kind: "dark" as const, label: "Celo 42220", sub: "Mainnet L2", brand: "celo" as const },
-  { kind: "dots" as const, label: "EIP-7702", sub: "Delegated EOA" },
+  { kind: "dots" as const, label: "Trailing Dip", sub: "2x on Bounce" },
   { kind: "dark" as const, label: "Altana EIP-7702", sub: "Session Keys", icon: KeyRound },
-  { kind: "dots" as const, label: "Zero Custody", sub: "Owner Admin" },
+  { kind: "dots" as const, label: "Gas Floor", sub: ">= 1.0 CELO" },
   { kind: "dark" as const, label: "Uniswap V3", sub: "SwapRouter02", brand: "uniswap" as const },
-  { kind: "dots" as const, label: "100 BPS", sub: "Slippage Guard" },
-  { kind: "dark" as const, label: "Native USDC", sub: "0xcebA…118C", brand: "usdc" as const },
+  { kind: "dots" as const, label: "Trailing TP", sub: "50% Scale-Out" },
+  { kind: "dark" as const, label: "Native USDC", sub: "0xcebA...118C", brand: "usdc" as const },
   { kind: "dots" as const, label: "1-Tx Revoke", sub: "Kill-Switch" },
 ];
 
 const MARQUEE_ROW_2 = [
-  { kind: "dots" as const, label: "Spend Caps", sub: "Per-Tx & Total" },
+  { kind: "dots" as const, label: "Spend Caps", sub: "Daily & Per-Tx" },
   { kind: "dark" as const, label: "ERC-8021", sub: CAPRAIL_METADATA.attributionCode, icon: ShieldCheck },
-  { kind: "dots" as const, label: "Allowlists", sub: "Strict Selectors" },
+  { kind: "dots" as const, label: "Allowlists", sub: "0x04e45aaf Only" },
   { kind: "dark" as const, label: "ERC-8004", sub: "Agent Identity", icon: Fingerprint },
   { kind: "dots" as const, label: "Pre-Flight", sub: "Zod Schemas" },
   { kind: "dark" as const, label: "Viem", sub: "ABI Calldata", icon: Cpu },
-  { kind: "dots" as const, label: "Audit JSON", sub: "Deterministic" },
-  { kind: "dark" as const, label: "KeyStore", sub: "0x83b3…d27c", icon: Layers },
+  { kind: "dots" as const, label: "Red-Team Lab", sub: "Zero-Gas Sim" },
+  { kind: "dark" as const, label: "KeyStore", sub: "0x83b3...d27c", icon: Layers },
 ];
 
 type MarqueeTile = (typeof MARQUEE_ROW_1)[number] | (typeof MARQUEE_ROW_2)[number];
@@ -442,11 +466,11 @@ export function ProtocolMarqueeSection() {
             02
           </span>
           <span className="font-numeric text-xs uppercase tracking-[0.05em] text-[#5d7166]">
-            Native Celo &amp; Altana Primitives
+            Native Celo & Altana Primitives
           </span>
         </div>
         <span className="font-numeric text-[11px] text-[#5d7166]">
-          Zero mocked SDK methods · 100% real mainnet stack
+          Zero mocked SDK methods | 100% real mainnet stack
         </span>
       </div>
 
@@ -459,8 +483,8 @@ export function ProtocolMarqueeSection() {
 }
 
 /* ============================================================================
- * SECTION 03: SCROLL-SCRUBBED STATEMENT HEADLINE + SPARKLINE STATS
- * ========================================================================== */
+   SECTION 03: SCROLL-SCRUBBED STATEMENT HEADLINE + SPARKLINE STATS
+========================================================================== */
 
 interface StatementToken {
   text: string;
@@ -470,11 +494,11 @@ interface StatementToken {
 const STATEMENT_TOKENS: readonly StatementToken[] = [
   { text: "Intents" },
   { text: "in" },
-  { text: "→" },
+  { text: "->" },
   { text: "agents,", chip: "agents" },
   { text: "limits" },
   { text: "in" },
-  { text: "→" },
+  { text: "->" },
   { text: "KeyStore,", chip: "KeyStore" },
   { text: "swaps" },
   { text: "on" },
@@ -535,9 +559,9 @@ const SPARKLINE_STATS = [
     bars: [32, 48, 42, 64, 58, 82, 76, 96],
   },
   {
-    value: "100 bps",
-    label: "Slippage Guard",
-    sub: "On-chain simulateContract floor",
+    value: "1 CELO",
+    label: "Gas Floor Guard",
+    sub: "Never bricks wallet gas on TP",
     bars: [60, 75, 68, 85, 80, 92, 88, 100],
   },
   {
@@ -565,7 +589,10 @@ export function ScrollStatementAndStatsSection() {
   });
 
   return (
-    <section aria-label="Scroll scrubbed mission statement and metrics" className="space-y-10">
+    <section
+      aria-label="Scroll scrubbed mission statement and metrics"
+      className="space-y-10"
+    >
       <div className="flex items-center gap-2.5">
         <span className="rounded-full bg-[#e6ece4] px-2.5 py-0.5 font-numeric text-[11px] font-semibold text-[#10372a]">
           03
@@ -575,7 +602,6 @@ export function ScrollStatementAndStatsSection() {
         </span>
       </div>
 
-      {/* Scroll-Scrubbed Statement Headline */}
       <div ref={containerRef} className="max-w-4xl py-2">
         <p className="text-3xl leading-[1.22] font-medium tracking-[-0.035em] sm:text-5xl">
           {STATEMENT_TOKENS.map((token, idx) => {
@@ -593,7 +619,6 @@ export function ScrollStatementAndStatsSection() {
         </p>
       </div>
 
-      {/* 4 Sparkline Stat Columns */}
       <div
         ref={statsRef}
         className="grid grid-cols-2 border-y border-[#e3e6eb] md:grid-cols-4 md:divide-x md:divide-[#e3e6eb]"
@@ -605,7 +630,6 @@ export function ScrollStatementAndStatsSection() {
               colIdx >= 2 ? "border-t border-[#e3e6eb] md:border-t-0" : ""
             }`}
           >
-            {/* Mini Vertical Sparkline Bars */}
             <div className="mb-4 flex h-8 items-end gap-1" aria-hidden="true">
               {stat.bars.map((heightPct, barIdx) => (
                 <motion.span
@@ -647,29 +671,29 @@ export function ScrollStatementAndStatsSection() {
 }
 
 /* ============================================================================
- * SECTION 04: AUTO-PLAYING 3-STEP SHOWCASE ("Watch one agent stay bounded")
- * ========================================================================== */
+   SECTION 04: AUTO-PLAYING 3-STEP SHOWCASE ("Watch one agent stay bounded")
+========================================================================== */
 
 const SHOWCASE_STEPS = [
   {
     num: "01",
-    title: "Set Caps",
-    desc: "Define per-trade limits, total USDC budget, slippage ceilings, and allowlisted contracts.",
-    chip: "✓ Policy Locked · Max $50/tx · $100 Total",
+    title: "Pick Preset & Hard Caps",
+    desc: "Choose Steady DCA, Trailing Dip Hunter, or Full Cycle Take-Profit with hard USDC caps and mandatory 1 CELO Gas Floor.",
+    chip: "[OK] Policy Locked | Max $50/tx | Gas Floor >= 1 CELO",
     chipTone: "mint" as const,
   },
   {
     num: "02",
     title: "Delegate Scoped Key",
-    desc: "Authorize an Altana EIP-7702 Session Key on Celo Mainnet ($4.00/day cap, 0x04e45aaf only) while your admin key stays offline.",
-    chip: "✓ DCA Key Granted · 0xc955…8a3c",
+    desc: "Authorize an Altana EIP-7702 Session Key on Celo Mainnet (0x04e45aaf only) while your admin key stays offline.",
+    chip: "[OK] DCA Key Granted | 0xc955...8a3c",
     chipTone: "mint" as const,
   },
   {
     num: "03",
-    title: "Execute or 1-Tx Revoke",
-    desc: "Run scheduled USDC to CELO swaps with ERC-8021 tags, or pull the 1-tx kill-switch anytime.",
-    chip: "✕ Revoke Triggered · SESSION_REVOKED",
+    title: "Execute Trailing Rails or 1-Tx Revoke",
+    desc: "Run automated DCA, 2x dip bounces, and 50% TP scale-outs with ERC-8021 tags, or pull the 1-tx kill-switch anytime.",
+    chip: "[REVOKED] Kill-Switch Triggered | SESSION_REVOKED",
     chipTone: "alert" as const,
   },
 ] as const;
@@ -701,7 +725,9 @@ export function AutoPlayingShowcaseSection() {
         </div>
 
         <h2 className="max-w-3xl text-2xl font-medium tracking-[-0.03em] sm:text-4xl">
-          <span className="text-[#15171c]">Three deterministic checkpoints from setup to kill-switch.</span>{" "}
+          <span className="text-[#15171c]">
+            Three deterministic checkpoints from setup to kill-switch.
+          </span>{" "}
           <span className="text-[#5d7166]">
             Auto-cycles every 5 seconds or click any step to inspect.
           </span>
@@ -709,7 +735,6 @@ export function AutoPlayingShowcaseSection() {
       </div>
 
       <div className="grid grid-cols-1 items-stretch gap-5 lg:grid-cols-12">
-        {/* Left: 3 Step Cards with Linear Progress Bar */}
         <div className="flex flex-col justify-between gap-3 lg:col-span-5">
           {SHOWCASE_STEPS.map((step, idx) => {
             const active = idx === activeIdx;
@@ -743,7 +768,6 @@ export function AutoPlayingShowcaseSection() {
                   {step.desc}
                 </p>
 
-                {/* Thin Linear Progress Bar on Active Step */}
                 <div className="mt-4 h-[3px] w-full overflow-hidden rounded-full bg-[#e3e6eb]">
                   {active && (
                     <motion.div
@@ -760,12 +784,10 @@ export function AutoPlayingShowcaseSection() {
           })}
         </div>
 
-        {/* Right: Crossfading Visual Stage + Floating .chip-blur-in Notification */}
         <div className="relative flex flex-col justify-between overflow-hidden rounded-[24px] border border-[#d6dfd3] bg-[#e6ece4]/65 p-5 sm:p-7 lg:col-span-7">
-          {/* Floating Chip Notification */}
           <div className="mb-4 flex items-center justify-between gap-2">
             <span className="font-numeric text-[10px] font-semibold uppercase tracking-[0.06em] text-[#5d7166]">
-              Stage Preview · Step {currentStep.num}
+              Stage Preview | Step {currentStep.num}
             </span>
             <div
               key={`chip-${activeIdx}`}
@@ -791,7 +813,7 @@ export function AutoPlayingShowcaseSection() {
               >
                 <div className="flex items-center gap-2 text-xs font-semibold text-[#15171c]">
                   <SlidersHorizontal className="h-4 w-4 text-[#10372a]" />
-                  <span>Deterministic Spending Policy</span>
+                  <span>Deterministic Spending & Trailing Policy</span>
                 </div>
                 <div className="grid grid-cols-2 gap-3">
                   <div className="rounded-[12px] border border-[#e3e6eb] bg-[#f2f4ef] p-3.5">
@@ -804,9 +826,9 @@ export function AutoPlayingShowcaseSection() {
                     </div>
                   </div>
                   <div className="rounded-[12px] border border-[#e3e6eb] bg-[#f2f4ef] p-3.5">
-                    <p className="text-[11px] text-[#5d7166]">Total Session Cap</p>
+                    <p className="text-[11px] text-[#5d7166]">Gas Floor Reserve</p>
                     <p className="mt-1 font-numeric text-2xl font-semibold text-[#15171c]">
-                      $100.00
+                      1.00 CELO
                     </p>
                     <div className="mt-2 h-1.5 w-full rounded-full bg-[#e3e6eb]">
                       <div className="h-full w-3/4 rounded-full bg-[#21744e]" />
@@ -814,7 +836,7 @@ export function AutoPlayingShowcaseSection() {
                   </div>
                 </div>
                 <div className="rounded-[12px] border border-[#e3e6eb] bg-[#ffffff] p-3.5 font-numeric text-[11px] text-[#5d7166]">
-                  allowedTargets: [Native USDC, Uniswap V3 SwapRouter02] · TTL: 3600s
+                  allowedTargets: [SwapRouter02 (0x04e45aaf)] | Dip: 2x (+2% bounce) | TP: 50%
                 </div>
               </motion.div>
             )}
@@ -844,7 +866,7 @@ export function AutoPlayingShowcaseSection() {
                   </div>
                   <div className="flex justify-between">
                     <span className="text-[#5d7166]">KeyStore Registry</span>
-                    <span className="text-[#10372a]">0x83b3…d27c (Celo)</span>
+                    <span className="text-[#10372a]">0x83b3...d27c (Celo)</span>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-[#5d7166]">Scoped Selector</span>
@@ -852,7 +874,7 @@ export function AutoPlayingShowcaseSection() {
                   </div>
                   <div className="flex justify-between">
                     <span className="text-[#5d7166]">Mainnet Grant Tx</span>
-                    <span className="text-[#15171c]">0x9280…954a</span>
+                    <span className="text-[#15171c]">0x9280...954a</span>
                   </div>
                 </div>
               </motion.div>
@@ -870,7 +892,7 @@ export function AutoPlayingShowcaseSection() {
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2 text-xs font-semibold text-[#15171c]">
                     <Power className="h-4 w-4 text-[#a8342a]" />
-                    <span>Autonomous Execution &amp; 1-Tx Revoke</span>
+                    <span>Autonomous Execution & 1-Tx Revoke</span>
                   </div>
                   <span className="inline-flex items-center gap-1 rounded-full bg-[#ffece9] px-2.5 py-0.5 font-numeric text-[10px] font-semibold text-[#a8342a]">
                     <Lock className="h-3 w-3" /> 1-TX KILL-SWITCH
@@ -879,11 +901,11 @@ export function AutoPlayingShowcaseSection() {
                 <div className="space-y-2.5 text-xs">
                   <div className="flex items-center justify-between rounded-[10px] bg-[#e4f5eb] px-3.5 py-2.5 text-[#21744e]">
                     <span className="font-medium">0.05 USDC Attribution Tx Settled (ERC-8021)</span>
-                    <span className="font-numeric font-semibold">0xcb30…1c27</span>
+                    <span className="font-numeric font-semibold">0xcb30...1c27</span>
                   </div>
                   <div className="flex items-center justify-between rounded-[10px] bg-[#ffece9] px-3.5 py-2.5 text-[#a8342a]">
                     <span className="font-medium">1-Tx Revoke Invalidated KeyStore Key</span>
-                    <span className="font-numeric font-semibold">0x1455…d320</span>
+                    <span className="font-numeric font-semibold">0x1455...d320</span>
                   </div>
                 </div>
               </motion.div>

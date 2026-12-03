@@ -3,6 +3,7 @@ import {
   ExternalLink,
   Lock,
   Play,
+  ShieldCheck,
   TrendingDown,
   TrendingUp,
 } from "lucide-react";
@@ -13,14 +14,19 @@ const SPRING_PILL = { type: "spring", stiffness: 400, damping: 32 } as const;
 
 export type DcaFrequency = "Hourly" | "Daily" | "Weekly";
 
+export type DcaFillKind = "BASE_DCA" | "DIP_BUY_2X" | "TAKE_PROFIT_50";
+
 export interface DcaFillRecord {
   orderNumber: number;
+  kind: DcaFillKind;
   amountUsdc: number;
-  celoReceived: number;
+  /** Positive for buys (USDC -> CELO), negative for Take-Profit sells (CELO -> USDC) */
+  celoDelta: number;
   executionPriceUsd: number;
   timestamp: string;
   mode: "LOCAL_SIMULATION" | "CELO_MAINNET";
-  txHash?: `0x${string}`;
+  txHash?: `0x${string}` | undefined;
+  note?: string | undefined;
 }
 
 export interface ActiveDcaPosition {
@@ -29,6 +35,11 @@ export interface ActiveDcaPosition {
   perOrderUsdc: number;
   totalBudgetUsdc: number;
   spotPriceUsd: number;
+  dipEnabled: boolean;
+  takeProfitEnabled: boolean;
+  gasFloorCelo: number;
+  realizedProfitUsdc: number;
+  lastTpPriceUsd: number | null;
   fills: DcaFillRecord[];
 }
 
@@ -51,6 +62,25 @@ function formatClock(iso: string): string {
   });
 }
 
+function fillBadge(kind: DcaFillKind): { label: string; className: string } {
+  if (kind === "DIP_BUY_2X") {
+    return {
+      label: "2x Dip Bounce",
+      className: "bg-[#e0f2fe] text-[#0369a1]",
+    };
+  }
+  if (kind === "TAKE_PROFIT_50") {
+    return {
+      label: "50% TP Sold",
+      className: "bg-[#fef3c7] text-[#92400e]",
+    };
+  }
+  return {
+    label: "Base DCA",
+    className: "bg-[#e4f5eb] text-[#21744e]",
+  };
+}
+
 export function DcaPositionPanel({
   position,
   runMode,
@@ -59,10 +89,16 @@ export function DcaPositionPanel({
   onSimulateNextFill,
 }: DcaPositionPanelProps) {
   const filledCount = position.fills.length;
-  const totalSpentUsdc = position.fills.reduce((acc, f) => acc + f.amountUsdc, 0);
-  const totalCelo = position.fills.reduce((acc, f) => acc + f.celoReceived, 0);
-  const avgEntryUsd = totalCelo > 0 ? totalSpentUsdc / totalCelo : position.spotPriceUsd;
-  const currentValueUsd = totalCelo * position.spotPriceUsd;
+  const buyFills = position.fills.filter((f) => f.kind !== "TAKE_PROFIT_50");
+  const totalSpentUsdc = buyFills.reduce((acc, f) => acc + f.amountUsdc, 0);
+  const totalCeloBought = buyFills.reduce((acc, f) => acc + f.celoDelta, 0);
+  const totalCeloHeld = Math.max(
+    0,
+    position.fills.reduce((acc, f) => acc + f.celoDelta, 0),
+  );
+  const avgEntryUsd =
+    totalCeloBought > 0 ? totalSpentUsdc / totalCeloBought : position.spotPriceUsd;
+  const currentValueUsd = totalCeloHeld * position.spotPriceUsd;
   const pnlPct =
     avgEntryUsd > 0 ? ((position.spotPriceUsd - avgEntryUsd) / avgEntryUsd) * 100 : 0;
   const pnlPositive = pnlPct >= 0;
@@ -88,7 +124,7 @@ export function DcaPositionPanel({
   const allVals = [...prices, avgEntryUsd, position.spotPriceUsd];
   const rawMin = Math.min(...allVals);
   const rawMax = Math.max(...allVals);
-  const span = Math.max(0.032, (rawMax - rawMin) * 1.45);
+  const span = Math.max(0.05, (rawMax - rawMin) * 1.45);
   const mid = (rawMin + rawMax) / 2;
   const minY = mid - span / 2;
   const maxY = mid + span / 2;
@@ -100,7 +136,10 @@ export function DcaPositionPanel({
 
   function toX(index: number): number {
     if (position.totalOrders <= 1) return padL + plotW / 2;
-    const denom = Math.max(position.totalOrders - 1, Math.max(1, position.fills.length - 1));
+    const denom = Math.max(
+      position.totalOrders - 1,
+      Math.max(1, position.fills.length - 1),
+    );
     return padL + (index / denom) * plotW;
   }
 
@@ -110,7 +149,9 @@ export function DcaPositionPanel({
     fill,
   }));
 
-  const polylineStr = points.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
+  const polylineStr = points
+    .map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`)
+    .join(" ");
   const areaPathStr =
     points.length >= 2
       ? `M ${points[0]!.x.toFixed(1)} ${(padT + plotH).toFixed(1)} ` +
@@ -140,7 +181,10 @@ export function DcaPositionPanel({
               Active DCA Position
             </h2>
             <p className="inline-flex items-center gap-1 font-numeric text-[10px] text-[#5d7166]">
-              <span>USDC → CELO · {position.frequency} ·</span>
+              <span>
+                {position.takeProfitEnabled ? "USDC <-> CELO" : "USDC -> CELO"} |{" "}
+                {position.frequency} |
+              </span>
               <UniswapLogo size={11} />
               <span>Uniswap V3</span>
             </p>
@@ -157,12 +201,36 @@ export function DcaPositionPanel({
           }`}
         >
           {revoked
-            ? "PAUSED · REVOKED"
+            ? "PAUSED | REVOKED"
             : isCompleted
               ? `COMPLETED (${filledCount}/${position.totalOrders})`
               : `IN PROGRESS (${filledCount}/${position.totalOrders})`}
         </span>
       </div>
+
+      {/* Active Trailing Rails Pills */}
+      {(position.dipEnabled || position.takeProfitEnabled) && (
+        <div className="mt-3 flex flex-wrap items-center gap-1.5">
+          {position.dipEnabled && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-[#e0f2fe] px-2.5 py-0.5 font-numeric text-[10px] font-semibold text-[#0369a1]">
+              <TrendingDown className="h-3 w-3" />
+              <span>Trailing Dip 2x Armed</span>
+            </span>
+          )}
+          {position.takeProfitEnabled && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-[#fef3c7] px-2.5 py-0.5 font-numeric text-[10px] font-semibold text-[#92400e]">
+              <TrendingUp className="h-3 w-3" />
+              <span>Trailing TP 50%</span>
+            </span>
+          )}
+          {position.takeProfitEnabled && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-[#e4f5eb] px-2.5 py-0.5 font-numeric text-[10px] font-semibold text-[#21744e]">
+              <ShieldCheck className="h-3 w-3" />
+              <span>Gas Floor {">="} {position.gasFloorCelo.toFixed(1)} CELO</span>
+            </span>
+          )}
+        </div>
+      )}
 
       {/* Order Progress Bar */}
       <div className="mt-4">
@@ -171,11 +239,11 @@ export function DcaPositionPanel({
             <span className="font-numeric font-semibold">
               {filledCount} / {position.totalOrders}
             </span>{" "}
-            Orders Filled
+            Strategy Ticks
           </span>
           <span className="font-numeric text-[11px] text-[#5d7166]">
             <strong className="text-[#15171c]">${totalSpentUsdc.toFixed(2)}</strong> / $
-            {position.totalBudgetUsdc.toFixed(2)} USDC spent
+            {position.totalBudgetUsdc.toFixed(2)} USDC deployed
           </span>
         </div>
         <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-[#e3e6eb]">
@@ -194,14 +262,14 @@ export function DcaPositionPanel({
       {/* KPI Metrics Grid */}
       <div className="mt-4 grid grid-cols-2 gap-2.5">
         <div className="rounded-[14px] border border-[#e3e6eb] bg-[#f2f4ef] p-3.5">
-          <p className="text-[11px] font-medium text-[#5d7166]">Total Accumulated</p>
+          <p className="text-[11px] font-medium text-[#5d7166]">Tracked CELO Held</p>
           <p className="mt-1 flex items-center gap-1.5 font-numeric text-lg font-semibold text-[#15171c]">
             <CeloLogo size={16} />
-            <span>{totalCelo.toFixed(2)}</span>
+            <span>{totalCeloHeld.toFixed(2)}</span>
             <span className="text-xs font-medium text-[#5d7166]">CELO</span>
           </p>
           <p className="mt-0.5 font-numeric text-[10px] text-[#5d7166]">
-            ≈ ${currentValueUsd.toFixed(2)} USD (@ ${position.spotPriceUsd.toFixed(3)})
+            ~${currentValueUsd.toFixed(2)} USD (@ ${position.spotPriceUsd.toFixed(3)})
           </p>
         </div>
 
@@ -231,7 +299,9 @@ export function DcaPositionPanel({
             <span className="text-xs font-medium text-[#5d7166]"> / CELO</span>
           </p>
           <p className="mt-0.5 font-numeric text-[10px] text-[#5d7166]">
-            Spot vs Avg entry delta
+            {position.realizedProfitUsdc > 0
+              ? `Realized TP: +$${position.realizedProfitUsdc.toFixed(2)} USDC`
+              : "Spot vs Avg entry delta"}
           </p>
         </div>
       </div>
@@ -243,7 +313,10 @@ export function DcaPositionPanel({
             Execution Fill Curve (USD / CELO)
           </span>
           <span className="font-numeric">
-            Spot: <strong className="text-[#15171c]">${position.spotPriceUsd.toFixed(3)}</strong>
+            Spot:{" "}
+            <strong className="text-[#15171c]">
+              ${position.spotPriceUsd.toFixed(3)}
+            </strong>
           </span>
         </div>
 
@@ -260,7 +333,6 @@ export function DcaPositionPanel({
             </linearGradient>
           </defs>
 
-          {/* Subtle horizontal hairline guides */}
           {[0, 0.5, 1].map((frac) => {
             const y = padT + frac * plotH;
             return (
@@ -307,10 +379,8 @@ export function DcaPositionPanel({
             Avg ${avgEntryUsd.toFixed(3)}
           </text>
 
-          {/* Mint Gradient Fill Under Curve */}
           {areaPathStr && <path d={areaPathStr} fill="url(#dca-mint-fill)" />}
 
-          {/* Execution Polyline */}
           {points.length >= 2 && (
             <polyline
               points={polylineStr}
@@ -322,7 +392,6 @@ export function DcaPositionPanel({
             />
           )}
 
-          {/* Planned Order Tick Slots Along X-Axis */}
           {Array.from({ length: position.totalOrders }).map((_, slotIdx) => {
             const sx = toX(slotIdx);
             const isFilled = slotIdx < filledCount;
@@ -360,29 +429,42 @@ export function DcaPositionPanel({
             );
           })}
 
-          {/* Filled Order Dots */}
           {points.map((pt, i) => {
             const isLatest = i === points.length - 1;
+            const dotStroke =
+              pt.fill.kind === "TAKE_PROFIT_50"
+                ? "#d97706"
+                : pt.fill.kind === "DIP_BUY_2X"
+                  ? "#0284c7"
+                  : "#21744e";
+            const dotFill =
+              pt.fill.kind === "TAKE_PROFIT_50"
+                ? "#f59e0b"
+                : pt.fill.kind === "DIP_BUY_2X"
+                  ? "#0284c7"
+                  : isLatest
+                    ? "#10372a"
+                    : "#ffffff";
             return (
               <g key={`fill-dot-${pt.fill.orderNumber}`}>
-                {isLatest && (
+                {(isLatest || pt.fill.kind !== "BASE_DCA") && (
                   <circle
                     cx={pt.x}
                     cy={pt.y}
                     r="8"
-                    fill="#21744e"
-                    opacity="0.16"
+                    fill={dotStroke}
+                    opacity="0.18"
                   />
                 )}
                 <circle
                   cx={pt.x}
                   cy={pt.y}
-                  r={isLatest ? "4.5" : "3.8"}
-                  fill={isLatest ? "#10372a" : "#ffffff"}
-                  stroke="#21744e"
+                  r={isLatest || pt.fill.kind !== "BASE_DCA" ? "4.6" : "3.8"}
+                  fill={dotFill}
+                  stroke={dotStroke}
                   strokeWidth="2"
                 >
-                  <title>{`Order #${pt.fill.orderNumber}: $${pt.fill.amountUsdc.toFixed(2)} USDC → ${pt.fill.celoReceived.toFixed(2)} CELO @ $${pt.fill.executionPriceUsd.toFixed(3)}`}</title>
+                  <title>{`Tick #${pt.fill.orderNumber} (${pt.fill.kind}): $${pt.fill.amountUsdc.toFixed(2)} USDC @ $${pt.fill.executionPriceUsd.toFixed(3)}`}</title>
                 </circle>
               </g>
             );
@@ -407,13 +489,15 @@ export function DcaPositionPanel({
                 <span>Session Revoked: Next Fill Blocked</span>
               </>
             ) : isExecuting ? (
-              <span>Simulating Bounded Fill…</span>
+              <span>Simulating Bounded Fill...</span>
             ) : (
               <>
                 <Play className="h-3.5 w-3.5" />
                 <span>
-                  Simulate Next Fill (#{nextOrderNumber}/{position.totalOrders}) · $
-                  {position.perOrderUsdc.toFixed(2)} USDC
+                  Simulate Next Market Tick (#{nextOrderNumber}/{position.totalOrders})
+                  {position.dipEnabled || position.takeProfitEnabled
+                    ? " | Trailing Engine"
+                    : ` | $${position.perOrderUsdc.toFixed(2)} USDC`}
                 </span>
               </>
             )}
@@ -424,48 +508,72 @@ export function DcaPositionPanel({
       {/* Per-Order Fill History */}
       <div className="mt-4 border-t border-[#e3e6eb] pt-3.5">
         <div className="flex items-center justify-between text-[11px] text-[#5d7166]">
-          <span className="font-medium">Per-Order Fill History</span>
+          <span className="font-medium">Per-Tick Execution History</span>
           <span className="font-numeric text-[10px]">
             {runMode === "SANDBOX" ? "LOCAL_SIMULATION" : "CELO_MAINNET"}
           </span>
         </div>
 
-        <ul className="mt-2 max-h-40 divide-y divide-[#e3e6eb] overflow-y-auto rounded-[12px] border border-[#e3e6eb] bg-[#ffffff]">
-          {[...position.fills].reverse().map((fill) => (
-            <li
-              key={`order-fill-${fill.orderNumber}-${fill.timestamp}`}
-              className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-[11px]"
-            >
-              <div className="min-w-0 font-numeric text-[#15171c]">
-                <span className="font-semibold text-[#10372a]">
-                  Order #{fill.orderNumber}
-                </span>{" "}
-                <span className="text-[#5d7166]">·</span> ${fill.amountUsdc.toFixed(2)}{" "}
-                USDC → <strong>{fill.celoReceived.toFixed(2)} CELO</strong>{" "}
-                <span className="text-[#5d7166]">
-                  @ ${fill.executionPriceUsd.toFixed(3)}
-                </span>
-              </div>
+        <ul className="mt-2 max-h-48 divide-y divide-[#e3e6eb] overflow-y-auto rounded-[12px] border border-[#e3e6eb] bg-[#ffffff]">
+          {[...position.fills].reverse().map((fill) => {
+            const badge = fillBadge(fill.kind);
+            const isTp = fill.kind === "TAKE_PROFIT_50";
+            return (
+              <li
+                key={`order-fill-${fill.orderNumber}-${fill.timestamp}`}
+                className="space-y-1 px-3 py-2 text-[11px]"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0 font-numeric text-[#15171c]">
+                    <span className="font-semibold text-[#10372a]">
+                      #{fill.orderNumber}
+                    </span>{" "}
+                    <span className="text-[#5d7166]">|</span>{" "}
+                    {isTp ? (
+                      <>
+                        Sold{" "}
+                        <strong>{Math.abs(fill.celoDelta).toFixed(2)} CELO</strong>{" "}
+                        {"->"} <strong>${fill.amountUsdc.toFixed(2)} USDC</strong>
+                      </>
+                    ) : (
+                      <>
+                        ${fill.amountUsdc.toFixed(2)} USDC {"->"}{" "}
+                        <strong>{fill.celoDelta.toFixed(2)} CELO</strong>
+                      </>
+                    )}{" "}
+                    <span className="text-[#5d7166]">
+                      @ ${fill.executionPriceUsd.toFixed(3)}
+                    </span>
+                  </div>
 
-              <div className="flex shrink-0 items-center gap-2 font-numeric text-[10px] text-[#5d7166]">
-                <span>{formatClock(fill.timestamp)}</span>
-                {fill.mode === "CELO_MAINNET" && fill.txHash ? (
-                  <a
-                    href={`https://celoscan.io/tx/${fill.txHash}`}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-0.5 font-semibold text-[#21744e] hover:underline"
-                  >
-                    Celoscan <ExternalLink className="h-2.5 w-2.5" />
-                  </a>
-                ) : (
-                  <span className="rounded-full bg-[#e4f5eb] px-1.5 py-0.5 text-[9px] font-semibold text-[#21744e]">
-                    Filled
-                  </span>
+                  <div className="flex shrink-0 items-center gap-1.5 font-numeric text-[10px] text-[#5d7166]">
+                    <span>{formatClock(fill.timestamp)}</span>
+                    {fill.mode === "CELO_MAINNET" && fill.txHash ? (
+                      <a
+                        href={`https://celoscan.io/tx/${fill.txHash}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-0.5 font-semibold text-[#21744e] hover:underline"
+                      >
+                        Celoscan <ExternalLink className="h-2.5 w-2.5" />
+                      </a>
+                    ) : (
+                      <span
+                        className={`rounded-full px-1.5 py-0.5 text-[9px] font-semibold ${badge.className}`}
+                      >
+                        {badge.label}
+                      </span>
+                    )}
+                  </div>
+                </div>
+                {fill.note && (
+                  <p className="text-[10px] leading-snug text-[#5d7166]">
+                    {fill.note}
+                  </p>
                 )}
-              </div>
-            </li>
-          ))}
+              </li>
+            );
+          })}
         </ul>
       </div>
     </motion.section>

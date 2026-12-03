@@ -1,4 +1,4 @@
-import {
+﻿import {
   CELO,
   createClient,
   erc8004Registry,
@@ -627,10 +627,15 @@ export const INSUFFICIENT_USDC_ALLOWANCE_REASON =
  * Explicitly excludes `USDC.approve` (`0x095ea7b3`), `multicall` (`0xac9650d8`),
  * `sweepToken` (`0xdf2ab5bb`), `unwrapWETH9`, and `refundETH` from session permissions.
  */
+export const DEFAULT_TAKE_PROFIT_DAILY_CELO_SELL_CAP_WEI =
+  50_000_000_000_000_000_000n; // 50 CELO/day bounded opt-in TP cap
+
 export function buildAutoDcaSessionPermissions(
   dailySpendCapUnits: bigint,
   opts?: {
     dailyGasCapWei?: bigint | undefined;
+    takeProfitEnabled?: boolean | undefined;
+    dailyCeloSellCapWei?: bigint | undefined;
   },
 ): SessionPermissions {
   if (dailySpendCapUnits <= 0n) {
@@ -639,6 +644,34 @@ export function buildAutoDcaSessionPermissions(
   const dailyGasCapWei =
     opts?.dailyGasCapWei ?? DEFAULT_AUTO_DCA_DAILY_GAS_CAP_WEI;
 
+  const spend: [...NonNullable<SessionPermissions["spend"]>] = [
+    {
+      limit: dailySpendCapUnits,
+      period: "day",
+      token: CELO_MAINNET_TOKENS.USDC,
+    },
+    {
+      limit: dailyGasCapWei,
+      period: "day",
+      token: NATIVE_TOKEN,
+    },
+  ];
+
+  // Opt-in 2-Way Trailing Take-Profit: expands spend scope with a bounded CELO daily sell cap
+  // while keeping calls strictly locked to SwapRouter02 exactInputSingle (0x04e45aaf).
+  if (opts?.takeProfitEnabled) {
+    const dailyCeloSellCapWei =
+      opts.dailyCeloSellCapWei ?? DEFAULT_TAKE_PROFIT_DAILY_CELO_SELL_CAP_WEI;
+    if (dailyCeloSellCapWei <= 0n) {
+      throw new Error("dailyCeloSellCapWei must be strictly greater than 0 when takeProfitEnabled is true");
+    }
+    spend.push({
+      limit: dailyCeloSellCapWei,
+      period: "day",
+      token: CELO_MAINNET_TOKENS.CELO,
+    });
+  }
+
   return {
     calls: [
       {
@@ -646,18 +679,7 @@ export function buildAutoDcaSessionPermissions(
         signature: EXACT_INPUT_SINGLE_SELECTOR, // "0x04e45aaf"
       },
     ],
-    spend: [
-      {
-        limit: dailySpendCapUnits,
-        period: "day",
-        token: CELO_MAINNET_TOKENS.USDC,
-      },
-      {
-        limit: dailyGasCapWei,
-        period: "day",
-        token: NATIVE_TOKEN,
-      },
-    ],
+    spend,
   };
 }
 
