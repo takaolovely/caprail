@@ -245,11 +245,10 @@ export function LiveBoardPreviewSection() {
                     key={item.id}
                     type="button"
                     onClick={() => setFilter(item.id)}
-                    className={`relative flex w-full cursor-pointer items-center justify-between rounded-[10px] px-3 py-2 text-xs font-medium transition-colors ${
-                      active
-                        ? "text-[#ffffff]"
-                        : "text-[#5d7166] hover:bg-[#e6ece4]/55 hover:text-[#15171c]"
-                    }`}
+                    className={`relative flex w-full cursor-pointer items-center justify-between rounded-[10px] px-3 py-2 text-xs font-medium transition-colors ${active
+                      ? "text-[#ffffff]"
+                      : "text-[#5d7166] hover:bg-[#e6ece4]/55 hover:text-[#15171c]"
+                      }`}
                   >
                     {active && (
                       <motion.span
@@ -263,11 +262,10 @@ export function LiveBoardPreviewSection() {
                       <span>{item.label}</span>
                     </span>
                     <span
-                      className={`relative z-10 rounded-full px-2 py-0.5 font-numeric text-[10px] ${
-                        active
-                          ? "bg-[#ffffff]/18 text-[#ffffff]"
-                          : "bg-[#e6ece4] text-[#10372a]"
-                      }`}
+                      className={`relative z-10 rounded-full px-2 py-0.5 font-numeric text-[10px] ${active
+                        ? "bg-[#ffffff]/18 text-[#ffffff]"
+                        : "bg-[#e6ece4] text-[#10372a]"
+                        }`}
                     >
                       {item.count}
                     </span>
@@ -321,11 +319,10 @@ export function LiveBoardPreviewSection() {
                   >
                     <div className="flex min-w-0 items-center gap-3">
                       <span
-                        className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full ${
-                          ev.status === "APPROVED"
-                            ? "bg-[#e4f5eb] text-[#21744e]"
-                            : "bg-[#ffece9] text-[#a8342a]"
-                        }`}
+                        className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full ${ev.status === "APPROVED"
+                          ? "bg-[#e4f5eb] text-[#21744e]"
+                          : "bg-[#ffece9] text-[#a8342a]"
+                          }`}
                       >
                         {ev.status === "APPROVED" ? (
                           <CheckCircle2 className="h-3.5 w-3.5" />
@@ -348,11 +345,10 @@ export function LiveBoardPreviewSection() {
                         {ev.amount}
                       </span>
                       <span
-                        className={`rounded-full px-2.5 py-0.5 text-[10px] font-semibold ${
-                          ev.status === "APPROVED"
-                            ? "bg-[#e4f5eb] text-[#21744e]"
-                            : "bg-[#ffece9] text-[#a8342a]"
-                        }`}
+                        className={`rounded-full px-2.5 py-0.5 text-[10px] font-semibold ${ev.status === "APPROVED"
+                          ? "bg-[#e4f5eb] text-[#21744e]"
+                          : "bg-[#ffece9] text-[#a8342a]"
+                          }`}
                       >
                         {ev.tag}
                       </span>
@@ -410,9 +406,8 @@ function MarqueeTrack({
   return (
     <div className="marquee-edge-mask overflow-hidden py-1.5">
       <div
-        className={`flex w-max gap-3 ${
-          direction === "left" ? "animate-marquee-left" : "animate-marquee-right"
-        }`}
+        className={`flex w-max gap-3 ${direction === "left" ? "animate-marquee-left" : "animate-marquee-right"
+          }`}
       >
         {doubled.map((tile, idx) =>
           tile.kind === "dark" ? (
@@ -551,6 +546,58 @@ function ScrubbedWord({
   );
 }
 
+const CELO_MAINNET_RPC = "https://forno.celo.org";
+const PRIMARY_AGENT_WALLET = "0x3631D44543384253C099f2A09c0D0bE109Eb7944";
+
+function useLiveCeloTxCount(fallbackCount: number) {
+  const [txCount, setTxCount] = useState<number>(fallbackCount);
+
+  useEffect(() => {
+    let active = true;
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 4000);
+
+    async function fetchTxCount() {
+      try {
+        const res = await fetch(CELO_MAINNET_RPC, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "eth_getTransactionCount",
+            params: [PRIMARY_AGENT_WALLET, "latest"],
+          }),
+          signal: controller.signal,
+        });
+
+        if (!res.ok || !active) return;
+        const json = (await res.json()) as { result?: string };
+        if (!json.result || !active) return;
+
+        const parsed = Number.parseInt(json.result, 16);
+        if (Number.isFinite(parsed) && parsed > 0) {
+          setTxCount(Math.max(parsed, fallbackCount));
+        }
+      } catch {
+        // Fallback diam-diam ke VERIFIED_MAINNET_PROOFS.length jika RPC lambat/gagal
+      } finally {
+        window.clearTimeout(timeoutId);
+      }
+    }
+
+    fetchTxCount();
+
+    return () => {
+      active = false;
+      window.clearTimeout(timeoutId);
+      controller.abort();
+    };
+  }, [fallbackCount]);
+
+  return txCount;
+}
+
 const SPARKLINE_STATS = [
   {
     value: "42,220",
@@ -582,6 +629,7 @@ export function ScrollStatementAndStatsSection() {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const statsRef = useRef<HTMLDivElement | null>(null);
   const statsInView = useInView(statsRef, { once: true, amount: 0.35 });
+  const liveTxCount = useLiveCeloTxCount(VERIFIED_MAINNET_PROOFS.length);
 
   const { scrollYProgress } = useScroll({
     target: containerRef,
@@ -626,9 +674,8 @@ export function ScrollStatementAndStatsSection() {
         {SPARKLINE_STATS.map((stat, colIdx) => (
           <div
             key={stat.label}
-            className={`p-6 ${colIdx % 2 === 1 ? "border-l border-[#e3e6eb] md:border-l-0" : ""} ${
-              colIdx >= 2 ? "border-t border-[#e3e6eb] md:border-t-0" : ""
-            }`}
+            className={`p-6 ${colIdx % 2 === 1 ? "border-l border-[#e3e6eb] md:border-l-0" : ""} ${colIdx >= 2 ? "border-t border-[#e3e6eb] md:border-t-0" : ""
+              }`}
           >
             <div className="mb-4 flex h-8 items-end gap-1" aria-hidden="true">
               {stat.bars.map((heightPct, barIdx) => (
@@ -649,15 +696,18 @@ export function ScrollStatementAndStatsSection() {
                     height: `${heightPct}%`,
                     transformOrigin: "bottom",
                   }}
-                  className={`w-1.5 rounded-full ${
-                    barIdx === stat.bars.length - 1 ? "bg-[#10372a]" : "bg-[#21744e]"
-                  }`}
+                  className={`w-1.5 rounded-full ${barIdx === stat.bars.length - 1 ? "bg-[#10372a]" : "bg-[#21744e]"
+                    }`}
                 />
               ))}
             </div>
 
             <p className="font-numeric text-3xl font-medium tracking-[-0.04em] text-[#15171c] sm:text-4xl">
-              {stat.value}
+              {stat.label === "Live Mainnet Txs" ? (
+                <RollingNumber value={liveTxCount} />
+              ) : (
+                stat.value
+              )}
             </p>
             <p className="mt-1.5 text-xs font-semibold text-[#15171c]">
               {stat.label}
@@ -743,19 +793,17 @@ export function AutoPlayingShowcaseSection() {
                 key={step.num}
                 type="button"
                 onClick={() => setActiveIdx(idx)}
-                className={`relative cursor-pointer overflow-hidden rounded-[16px] border p-5 text-left transition-colors ${
-                  active
-                    ? "border-[#10372a] bg-[#ffffff] shadow-[0_6px_24px_rgba(16,55,42,0.06)]"
-                    : "border-[#e3e6eb] bg-[#ffffff]/70 hover:bg-[#ffffff]"
-                }`}
+                className={`relative cursor-pointer overflow-hidden rounded-[16px] border p-5 text-left transition-colors ${active
+                  ? "border-[#10372a] bg-[#ffffff] shadow-[0_6px_24px_rgba(16,55,42,0.06)]"
+                  : "border-[#e3e6eb] bg-[#ffffff]/70 hover:bg-[#ffffff]"
+                  }`}
               >
                 <div className="flex items-center gap-2.5">
                   <span
-                    className={`rounded-full px-2.5 py-0.5 font-numeric text-[11px] font-semibold ${
-                      active
-                        ? "bg-[#10372a] text-[#ffffff]"
-                        : "bg-[#e6ece4] text-[#5d7166]"
-                    }`}
+                    className={`rounded-full px-2.5 py-0.5 font-numeric text-[11px] font-semibold ${active
+                      ? "bg-[#10372a] text-[#ffffff]"
+                      : "bg-[#e6ece4] text-[#5d7166]"
+                      }`}
                   >
                     {step.num}
                   </span>
@@ -791,11 +839,10 @@ export function AutoPlayingShowcaseSection() {
             </span>
             <div
               key={`chip-${activeIdx}`}
-              className={`chip-blur-in inline-flex items-center gap-1.5 rounded-full px-3 py-1 font-numeric text-[11px] font-semibold ${
-                currentStep.chipTone === "mint"
-                  ? "bg-[#e4f5eb] text-[#21744e]"
-                  : "bg-[#ffece9] text-[#a8342a]"
-              }`}
+              className={`chip-blur-in inline-flex items-center gap-1.5 rounded-full px-3 py-1 font-numeric text-[11px] font-semibold ${currentStep.chipTone === "mint"
+                ? "bg-[#e4f5eb] text-[#21744e]"
+                : "bg-[#ffece9] text-[#a8342a]"
+                }`}
             >
               <span>{currentStep.chip}</span>
             </div>
